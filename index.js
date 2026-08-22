@@ -109,17 +109,24 @@ const startSock = async () => {
         if (qr && !qrSent) {
             qrSent = true;
             console.log('\n========================================');
-            console.log('  MANTHILINE MD BOT - Main Bot Linking');
+            console.log('  MANTHILINE MD BOT - SCAN THIS QR CODE');
             console.log('========================================\n');
+            
             qrcode.toString(qr, { type: 'terminal', small: true }, (err, txt) => {
                 if (err) return console.error('QR Error:', err);
                 console.log(txt);
-                console.log('\nOpen WhatsApp > Settings > Linked Devices');
-                console.log('Tap "Link a Device" and scan this QR code\n');
+                console.log('\n========================================');
+                console.log('Open WhatsApp > Settings > Linked Devices');
+                console.log('Tap "Link a Device" and scan this QR code');
+                console.log('========================================\n');
             });
-            const qrFile = path.join(__dirname, 'qr.png');
-            qrcode.toFile(qrFile, qr, { width: 400, margin: 2 }, (err) => {
-                if (!err) console.log('QR saved to: ' + qrFile);
+            
+            qrcode.toFile(path.join(__dirname, 'qr.png'), qr, { width: 400, margin: 2 }, (err) => {
+                if (!err) console.log('QR saved to: qr.png');
+            });
+            
+            qrcode.toDataURL(qr, { width: 400, margin: 2 }, (err, url) => {
+                if (!err) console.log('QR Data URL:', url.substring(0, 100) + '...');
             });
         }
 
