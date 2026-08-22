@@ -82,16 +82,28 @@ async function requestPairingCodeWithRetry(sessionDir, cleanNumber, sessionId, m
                 if (connection === 'close') {
                     const statusCode = lastDisconnect?.error?.output?.statusCode;
                     console.log(`[PAIRING] Connection closed for ${cleanNumber} (status: ${statusCode || 'unknown'})`);
-                    activePairings.delete(sessionId);
+                    const pairing = activePairings.get(sessionId);
+                    if (pairing && pairing.status !== 'connected') {
+                        activePairings.delete(sessionId);
+                    }
                 }
             });
 
-            // Give the socket a moment to establish before requesting the code
-            await sleep(1500);
+            await sleep(2000);
 
             console.log(`[PAIRING] Requesting pairing code for ${cleanNumber} (attempt ${attempt}/${maxRetries})`);
             const code = await sock.requestPairingCode(cleanNumber);
             console.log(`[PAIRING] Pairing code obtained for ${cleanNumber} on attempt ${attempt}`);
+
+            if (!activePairings.has(sessionId)) {
+                activePairings.set(sessionId, {
+                    sock,
+                    sessionDir,
+                    phoneNumber: cleanNumber,
+                    method: 'code',
+                    status: 'waiting_for_code'
+                });
+            }
 
             return { code, sock };
         } catch (error) {
