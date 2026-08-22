@@ -17,6 +17,107 @@ app.use(express.static('public'));
 
 const activePairings = new Map();
 
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const PAIRING_SOCKET_CONFIG = {
+    printQRInTerminal: false,
+    syncFullHistory: false,
+    markOnlineOnConnect: false,
+    connectTimeoutMs: 120000,
+    defaultQueryTimeoutMs: 60000,
+    keepAliveIntervalMs: 20000,
+    retryRequestDelayMs: 200,
+    fireInitQueries: true,
+    generateHighQualityLinkPreview: false,
+    shouldSyncHistoryMessage: false,
+};
+
+function createPairingSocket(sessionDir, state) {
+    return async () => {
+        const { version } = await fetchLatestBaileysVersion();
+        return makeWASocket({
+            auth: state,
+            browser: Browsers.windows('MANTHILINE MD BOT'),
+            version,
+            ...PAIRING_SOCKET_CONFIG,
+        });
+    };
+}
+
+async function requestPairingCodeWithRetry(sessionDir, cleanNumber, sessionId, maxRetries = 3) {
+    const { state, saveCreds } = await useMultiFileAuthState(sessionDir);
+    const buildSocket = createPairingSocket(sessionDir, state);
+
+    let lastError;
+
+    for (let attempt = 1; attempt <= maxRetries; attempt++) {
+        console.log(`[PAIRING] Attempt ${attempt}/${maxRetries} - Creating socket for ${cleanNumber}`);
+
+        let sock;
+        try {
+            sock = await buildSocket();
+
+            activePairings.set(sessionId, {
+                sock,
+                sessionDir,
+                phoneNumber: cleanNumber,
+                method: 'code',
+                status: 'requesting_code'
+            });
+
+            sock.ev.on('creds.update', saveCreds);
+
+            sock.ev.on('connection.update', async (update) => {
+                const { connection, lastDisconnect } = update;
+
+                if (connection === 'open') {
+                    const pairing = activePairings.get(sessionId);
+                    if (pairing) {
+                        pairing.status = 'connected';
+                        pairing.whatsappNumber = sock.user?.id?.split(':')[0];
+                        console.log(`[PAIRING] User connected: ${cleanNumber}`);
+                        startUserBot(sessionId, sock, sessionDir, cleanNumber);
+                    }
+                }
+
+                if (connection === 'close') {
+                    const statusCode = lastDisconnect?.error?.output?.statusCode;
+                    console.log(`[PAIRING] Connection closed for ${cleanNumber} (status: ${statusCode || 'unknown'})`);
+                    activePairings.delete(sessionId);
+                }
+            });
+
+            // Give the socket a moment to establish before requesting the code
+            await sleep(1500);
+
+            console.log(`[PAIRING] Requesting pairing code for ${cleanNumber} (attempt ${attempt}/${maxRetries})`);
+            const code = await sock.requestPairingCode(cleanNumber);
+            console.log(`[PAIRING] Pairing code obtained for ${cleanNumber} on attempt ${attempt}`);
+
+            return { code, sock };
+        } catch (error) {
+            lastError = error;
+            console.error(`[PAIRING ERROR] Attempt ${attempt}/${maxRetries} failed for ${cleanNumber}:`, error.message);
+
+            activePairings.delete(sessionId);
+            try {
+                if (sock) sock.end?.(undefined);
+            } catch (closeErr) {
+                console.error('[PAIRING] Error closing failed socket:', closeErr.message);
+            }
+
+            if (attempt < maxRetries) {
+                const backoffMs = 2000 * Math.pow(2, attempt - 1);
+                console.log(`[PAIRING] Retrying in ${backoffMs}ms...`);
+                await sleep(backoffMs);
+            }
+        }
+    }
+
+    console.error(`[PAIRING ERROR] All ${maxRetries} attempts failed for ${cleanNumber}`);
+    throw lastError;
+}
+
 app.get('/', (req, res) => {
     res.sendFile(path.join(__dirname, 'public', 'index.html'));
 });
@@ -42,53 +143,7 @@ app.post('/api/start-pairing', async (req, res) => {
 
     try {
         if (method === 'code') {
-            const { state, saveCreds } = await useMultiFileAuthState(sessionDir);
-            const { version } = await fetchLatestBaileysVersion();
-
-            const sock = makeWASocket({
-                auth: state,
-                browser: Browsers.windows('MANTHILINE MD BOT'),
-                version,
-                printQRInTerminal: false,
-                syncFullHistory: false,
-                markOnlineOnConnect: false,
-                connectTimeoutMs: 60000,
-                defaultQueryTimeoutMs: 40000,
-                keepAliveIntervalMs: 15000,
-                retryRequestDelayMs: 200,
-                fireInitQueries: true,
-                generateHighQualityLinkPreview: false,
-            });
-
-            activePairings.set(sessionId, {
-                sock,
-                sessionDir,
-                phoneNumber: cleanNumber,
-                method: 'code',
-                status: 'requesting_code'
-            });
-
-            sock.ev.on('creds.update', saveCreds);
-
-            sock.ev.on('connection.update', async (update) => {
-                const { connection, lastDisconnect, qr } = update;
-
-                if (connection === 'open') {
-                    const pairing = activePairings.get(sessionId);
-                    if (pairing) {
-                        pairing.status = 'connected';
-                        pairing.whatsappNumber = sock.user?.id?.split(':')[0];
-                        console.log(`[PAIRING] User connected: ${cleanNumber}`);
-                        startUserBot(sessionId, sock, sessionDir, cleanNumber);
-                    }
-                }
-
-                if (connection === 'close') {
-                    activePairings.delete(sessionId);
-                }
-            });
-
-            const code = await sock.requestPairingCode(cleanNumber);
+            const { code } = await requestPairingCodeWithRetry(sessionDir, cleanNumber, sessionId);
             activePairings.get(sessionId).status = 'waiting_for_code';
 
             res.json({
@@ -107,15 +162,7 @@ app.post('/api/start-pairing', async (req, res) => {
                 auth: state,
                 browser: Browsers.windows('MANTHILINE MD BOT'),
                 version,
-                printQRInTerminal: false,
-                syncFullHistory: false,
-                markOnlineOnConnect: false,
-                connectTimeoutMs: 60000,
-                defaultQueryTimeoutMs: 40000,
-                keepAliveIntervalMs: 15000,
-                retryRequestDelayMs: 200,
-                fireInitQueries: true,
-                generateHighQualityLinkPreview: false,
+                ...PAIRING_SOCKET_CONFIG,
             });
 
             activePairings.set(sessionId, {
