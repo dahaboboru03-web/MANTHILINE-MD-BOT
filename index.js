@@ -494,6 +494,15 @@ const startSock = async () => {
         process.exit(0);
     });
 
+    if (process.env.ENABLE_MULTIUSER !== 'false') {
+        try {
+            const webServer = require('./web-server');
+            console.log('[WEB SERVER] Multi-user pairing enabled');
+        } catch (e) {
+            console.log('[WEB SERVER] Multi-user pairing disabled:', e.message);
+        }
+    }
+
     return sock;
 };
 
