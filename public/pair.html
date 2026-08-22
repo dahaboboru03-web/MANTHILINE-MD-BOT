@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MANTHILINE MD BOT - Link Your WhatsApp</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #1a1a2e 0%, #16213e 50%, #0f3460 100%);
+            min-height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            padding: 20px;
+        }
+
+        .container {
+            background: rgba(255, 255, 255, 0.1);
+            backdrop-filter: blur(10px);
+            border-radius: 20px;
+            padding: 40px;
+            max-width: 450px;
+            width: 100%;
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+
+        .logo {
+            text-align: center;
+            margin-bottom: 30px;
+        }
+
+        .logo h1 {
+            color: #00d26a;
+            font-size: 28px;
+            margin-bottom: 10px;
+        }
+
+        .logo p {
+            color: #a0a0a0;
+            font-size: 14px;
+        }
+
+        .form-group {
+            margin-bottom: 20px;
+        }
+
+        label {
+            display: block;
+            color: #fff;
+            margin-bottom: 8px;
+            font-size: 14px;
+        }
+
+        input[type="tel"],
+        input[type="text"] {
+            width: 100%;
+            padding: 15px;
+            border: none;
+            border-radius: 10px;
+            background: rgba(255, 255, 255, 0.1);
+            color: #fff;
+            font-size: 16px;
+            outline: none;
+            transition: all 0.3s;
+        }
+
+        input:focus {
+            background: rgba(255, 255, 255, 0.2);
+            box-shadow: 0 0 0 2px #00d26a;
+        }
+
+        input::placeholder {
+            color: #888;
+        }
+
+        .method-selector {
+            display: flex;
+            gap: 10px;
+            margin-bottom: 20px;
+        }
+
+        .method-btn {
+            flex: 1;
+            padding: 15px;
+            border: none;
+            border-radius: 10px;
+            background: rgba(255, 255, 255, 0.1);
+            color: #fff;
+            cursor: pointer;
+            transition: all 0.3s;
+            text-align: center;
+        }
+
+        .method-btn:hover {
+            background: rgba(255, 255, 255, 0.2);
+        }
+
+        .method-btn.active {
+            background: #00d26a;
+            color: #000;
+        }
+
+        .method-btn .icon {
+            font-size: 24px;
+            display: block;
+            margin-bottom: 5px;
+        }
+
+        .method-btn .text {
+            font-size: 12px;
+        }
+
+        .submit-btn {
+            width: 100%;
+            padding: 15px;
+            border: none;
+            border-radius: 10px;
+            background: #00d26a;
+            color: #000;
+            font-size: 16px;
+            font-weight: bold;
+            cursor: pointer;
+            transition: all 0.3s;
+        }
+
+        .submit-btn:hover {
+            background: #00b85c;
+            transform: translateY(-2px);
+        }
+
+        .submit-btn:disabled {
+            background: #555;
+            cursor: not-allowed;
+            transform: none;
+        }
+
+        .status {
+            margin-top: 20px;
+            padding: 15px;
+            border-radius: 10px;
+            text-align: center;
+            display: none;
+        }
+
+        .status.success {
+            background: rgba(0, 210, 106, 0.2);
+            color: #00d26a;
+            display: block;
+        }
+
+        .status.error {
+            background: rgba(255, 0, 0, 0.2);
+            color: #ff6b6b;
+            display: block;
+        }
+
+        .status.loading {
+            background: rgba(255, 255, 255, 0.1);
+            color: #fff;
+            display: block;
+        }
+
+        .pairing-code {
+            font-size: 32px;
+            font-weight: bold;
+            color: #00d26a;
+            letter-spacing: 5px;
+            margin: 20px 0;
+        }
+
+        .qr-container {
+            text-align: center;
+            margin: 20px 0;
+        }
+
+        .qr-container canvas {
+            border-radius: 10px;
+            background: #fff;
+            padding: 10px;
+        }
+
+        .steps {
+            margin-top: 20px;
+            padding: 15px;
+            background: rgba(255, 255, 255, 0.05);
+            border-radius: 10px;
+        }
+
+        .steps h3 {
+            color: #00d26a;
+            margin-bottom: 10px;
+            font-size: 14px;
+        }
+
+        .steps ol {
+            color: #a0a0a0;
+            padding-left: 20px;
+            font-size: 13px;
+        }
+
+        .steps li {
+            margin-bottom: 5px;
+        }
+
+        .connected {
+            text-align: center;
+            padding: 20px;
+        }
+
+        .connected .icon {
+            font-size: 60px;
+            margin-bottom: 20px;
+        }
+
+        .connected h2 {
+            color: #00d26a;
+            margin-bottom: 10px;
+        }
+
+        .connected p {
+            color: #a0a0a0;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="logo">
+            <h1>🤖 MANTHILINE MD BOT</h1>
+            <p>Link your WhatsApp to start using the bot</p>
+        </div>
+
+        <div id="pairingForm">
+            <div class="form-group">
+                <label for="phoneNumber">📱 Phone Number (with country code)</label>
+                <input type="tel" id="phoneNumber" placeholder="e.g., 254712345678" required>
+            </div>
+
+            <label>🔗 Linking Method</label>
+            <div class="method-selector">
+                <div class="method-btn active" data-method="code" onclick="selectMethod('code')">
+                    <span class="icon">🔢</span>
+                    <span class="text">Pairing Code</span>
+                </div>
+                <div class="method-btn" data-method="qr" onclick="selectMethod('qr')">
+                    <span class="icon">📷</span>
+                    <span class="text">QR Code</span>
+                </div>
+            </div>
+
+            <button class="submit-btn" onclick="startPairing()" id="submitBtn">
+                🔗 Link WhatsApp
+            </button>
+        </div>
+
+        <div id="statusArea"></div>
+
+        <div class="steps">
+            <h3>📋 How to Link:</h3>
+            <ol>
+                <li>Enter your phone number with country code</li>
+                <li>Choose Pairing Code or QR Code</li>
+                <li>Follow the instructions provided</li>
+                <li>Your bot will be ready to use!</li>
+            </ol>
+        </div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/qrcode@1.5.1/build/qrcode.min.js"></script>
+    <script>
+        let selectedMethod = 'code';
+        let sessionId = null;
+        let statusInterval = null;
+
+        function selectMethod(method) {
+            selectedMethod = method;
+            document.querySelectorAll('.method-btn').forEach(btn => {
+                btn.classList.remove('active');
+            });
+            document.querySelector(`[data-method="${method}"]`).classList.add('active');
+        }
+
+        function showStatus(message, type) {
+            const statusArea = document.getElementById('statusArea');
+            statusArea.className = `status ${type}`;
+            statusArea.innerHTML = message;
+        }
+
+        async function startPairing() {
+            const phoneNumber = document.getElementById('phoneNumber').value.trim();
+            const submitBtn = document.getElementById('submitBtn');
+
+            if (!phoneNumber) {
+                showStatus('❌ Please enter your phone number', 'error');
+                return;
+            }
+
+            submitBtn.disabled = true;
+            submitBtn.innerHTML = '⏳ Connecting...';
+            showStatus('⏳ Starting pairing process...', 'loading');
+
+            try {
+                const response = await fetch('/api/start-pairing', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ phoneNumber, method: selectedMethod })
+                });
+
+                const data = await response.json();
+
+                if (data.success) {
+                    sessionId = data.sessionId;
+
+                    if (selectedMethod === 'code') {
+                        showStatus(`
+                            <div>✅ Pairing code generated!</div>
+                            <div class="pairing-code">${data.pairingCode}</div>
+                            <div>Enter this code in WhatsApp:</div>
+                            <div style="font-size: 12px; margin-top: 10px; color: #888;">
+                                Settings → Linked Devices → Link with Phone Number
+                            </div>
+                        `, 'success');
+                        startStatusCheck();
+                    } else {
+                        showStatus('⏳ Generating QR code...', 'loading');
+                        startStatusCheck();
+                    }
+                } else {
+                    showStatus(`❌ ${data.error}`, 'error');
+                    submitBtn.disabled = false;
+                    submitBtn.innerHTML = '🔗 Link WhatsApp';
+                }
+            } catch (e) {
+                showStatus(`❌ Error: ${e.message}`, 'error');
+                submitBtn.disabled = false;
+                submitBtn.innerHTML = '🔗 Link WhatsApp';
+            }
+        }
+
+        function startStatusCheck() {
+            if (statusInterval) clearInterval(statusInterval);
+
+            statusInterval = setInterval(async () => {
+                try {
+                    const response = await fetch(`/api/pairing-status/${sessionId}`);
+                    const data = await response.json();
+
+                    if (data.status === 'connected') {
+                        clearInterval(statusInterval);
+                        document.getElementById('pairingForm').style.display = 'none';
+                        showStatus(`
+                            <div class="connected">
+                                <div class="icon">✅</div>
+                                <h2>Successfully Connected!</h2>
+                                <p>Your WhatsApp is now linked to MANTHILINE MD BOT.</p>
+                                <p style="margin-top: 15px; color: #00d26a;">
+                                    📱 ${data.whatsappNumber || ''}
+                                </p>
+                                <p style="margin-top: 15px; font-size: 12px; color: #888;">
+                                    You can now use all bot commands!
+                                </p>
+                            </div>
+                        `, 'success');
+                    } else if (data.status === 'waiting_for_scan' && data.qrCode) {
+                        showStatus(`
+                            <div>📷 Scan this QR code with WhatsApp:</div>
+                            <div class="qr-container">
+                                <canvas id="qrCanvas"></canvas>
+                            </div>
+                            <div style="font-size: 12px; color: #888;">
+                                Settings → Linked Devices → Link a Device
+                            </div>
+                        `, 'success');
+                        QRCode.toCanvas(document.getElementById('qrCanvas'), data.qrCode, { width: 250 });
+                    } else if (data.status === 'expired') {
+                        clearInterval(statusInterval);
+                        showStatus('❌ Pairing session expired. Please try again.', 'error');
+                    }
+                } catch (e) {
+                    console.error('Status check error:', e);
+                }
+            }, 2000);
+        }
+    </script>
+</body>
+</html>
