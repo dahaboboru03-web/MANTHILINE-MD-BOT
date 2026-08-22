@@ -29,7 +29,6 @@ const PAIRING_SOCKET_CONFIG = {
     retryRequestDelayMs: 200,
     fireInitQueries: true,
     generateHighQualityLinkPreview: false,
-    shouldSyncHistoryMessage: false,
 };
 
 function createPairingSocket(sessionDir, state) {
