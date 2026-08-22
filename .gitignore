@@ -1,0 +1,8 @@
+node_modules/
+sessions/
+user-sessions/
+.qr.png
+.bot.lock
+.status-watch.json
+*.log
+.env
