@@ -316,6 +316,8 @@ app.get('/qr-image', (req, res) => {
     }
 });
 
+let lastMessage = null;
+
 // Debug endpoint
 app.get('/debug', (req, res) => {
     res.json({
@@ -328,7 +330,8 @@ app.get('/debug', (req, res) => {
             BOT_NAME: process.env.BOT_NAME
         },
         isConnected: isConnected,
-        whatsappNumber: sock?.user?.id?.split(':')[0] || null
+        whatsappNumber: sock?.user?.id?.split(':')[0] || null,
+        lastMessage: lastMessage
     });
 });
 
@@ -336,6 +339,17 @@ app.get('/debug', (req, res) => {
 
 const startSock = async () => {
     const { state: authState, saveCreds } = await useMultiFileAuthState(sessionsDir);
+
+    const log = {
+        level: 'silent',
+        fatal: () => {},
+        error: () => {},
+        warn: () => {},
+        info: () => {},
+        debug: () => {},
+        trace: () => {},
+        child: () => log
+    };
 
     sock = makeWASocket({
         auth: authState,
@@ -349,6 +363,7 @@ const startSock = async () => {
         retryRequestDelayMs: 200,
         fireInitQueries: true,
         generateHighQualityLinkPreview: false,
+        logger: log,
     });
 
     sock.ev.on('creds.update', saveCreds);
@@ -396,31 +411,27 @@ const startSock = async () => {
 
     sock.ev.on('connection.update', (update) => {
         const { connection, lastDisconnect, qr } = update;
-        console.log('[MAIN CONN]', JSON.stringify(update));
+        // Only log connection state changes, not QR data
+        if (!qr) {
+            console.log('[MAIN CONN]', connection || (lastDisconnect ? 'close' : 'update'));
+        }
 
         if (qr && !qrSent) {
             qrSent = true;
             console.log('\n========================================');
-            console.log('  MANTHILINE MD BOT - SCAN THIS QR CODE');
+            console.log('  MANTHILINE MD BOT - QR CODE GENERATED');
+            console.log('========================================');
+            console.log('  QR saved to: qr.png');
+            console.log('  Use .paircode <phone> for pairing code');
             console.log('========================================\n');
             
-            qrcode.toString(qr, { type: 'terminal', small: true }, (err, txt) => {
-                if (err) return console.error('QR Error:', err);
-                console.log(txt);
-                console.log('\n========================================');
-                console.log('Open WhatsApp > Settings > Linked Devices');
-                console.log('Tap "Link a Device" and scan this QR code');
-                console.log('========================================\n');
+            qrcode.toFile(path.join(__dirname, 'qr.png'), qr, { width: 150, margin: 1 }, (err) => {
+                // QR saved silently
             });
             
-            qrcode.toFile(path.join(__dirname, 'qr.png'), qr, { width: 400, margin: 2 }, (err) => {
-                if (!err) console.log('QR saved to: qr.png');
-            });
-            
-            qrcode.toDataURL(qr, { width: 400, margin: 2 }, (err, url) => {
+            qrcode.toDataURL(qr, { width: 150, margin: 1 }, (err, url) => {
                 if (!err) {
                     currentQRCode = url;
-                    console.log('QR Data URL:', url.substring(0, 100) + '...');
                 }
             });
         }
@@ -779,7 +790,29 @@ const startSock = async () => {
             const sender = message.key.remoteJid;
             if (!sender || sender === 'status@broadcast') return;
 
+            // Debug: store last message
+            lastMessage = {
+                from: sender,
+                content: content,
+                timestamp: new Date().toISOString(),
+                fromMe: message.key.fromMe
+            };
             console.log('[MAIN MSG FROM]', sender, '[CONTENT]', content);
+
+            // Fake typing/recording presence
+            if (state.isFakeTypingOn() && !message.key.fromMe) {
+                await sock.sendPresenceUpdate('composing', sender);
+                console.log('[FAKE TYPING] Showing typing for', state.getFakeTypingDuration() / 1000, 's');
+                setTimeout(async () => {
+                    await sock.sendPresenceUpdate('paused', sender);
+                }, state.getFakeTypingDuration());
+            } else if (state.isFakeRecordingOn() && !message.key.fromMe) {
+                await sock.sendPresenceUpdate('recording', sender);
+                console.log('[FAKE RECORDING] Showing recording for', state.getFakeRecordingDuration() / 1000, 's');
+                setTimeout(async () => {
+                    await sock.sendPresenceUpdate('paused', sender);
+                }, state.getFakeRecordingDuration());
+            }
 
             // Chatbot: respond to non-command messages in enabled chats
             if (state.isChatbotEnabledInChat(sender) && !content.startsWith(PREFIX)) {
@@ -796,20 +829,22 @@ const startSock = async () => {
 
             if (!content.startsWith(PREFIX)) return;
 
-            if (!message.key.fromMe && !state.isPublic()) return;
-
-            const parts = content.slice(PREFIX.length).trim().split(/ +/);
-            const command = parts.shift().toLowerCase();
-            const args = parts.join(' ');
-
-            console.log('[MAIN COMMAND]', command, '[ARGS]', args);
-
             const ownerJid = sock.user?.id?.split(':')[0] + '@s.whatsapp.net';
             const ownerPhone = sock.user?.id?.split(':')[0];
             const ownerLid = sock.user?.lid?.split(':')[0];
             const isOwner = sender === ownerJid || 
                            sender.includes(ownerPhone) || 
-                           (ownerLid && sender.includes(ownerLid));
+                           (ownerLid && sender.includes(ownerLid)) ||
+                           message.key.fromMe;
+
+            // Allow: owner (even fromMe) OR public mode
+            if (!isOwner && !state.isPublic()) return;
+
+            const parts = content.slice(PREFIX.length).trim().split(/ +/);
+            const command = parts.shift().toLowerCase();
+            const args = parts.join(' ');
+
+            console.log('[MAIN COMMAND]', command, '[ARGS]', args, '[IS_OWNER]', isOwner);
 
             const commandContext = {
                 sock,

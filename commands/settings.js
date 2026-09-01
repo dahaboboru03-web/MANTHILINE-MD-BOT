@@ -9,6 +9,10 @@ module.exports = async ({ reply, sender }) => {
     const antiStatus = state.isAntiStatusOn() ? 'ON ✅' : 'OFF ❌';
     const chatbot = state.isChatbotEnabledInChat(sender) ? 'ON ✅' : 'OFF ❌';
     const chatbotGlobal = state.isChatbotEnabled() ? 'ON ✅' : 'OFF ❌';
+    const typing = state.isFakeTypingOn() ? 'ON ✅' : 'OFF ❌';
+    const recording = state.isFakeRecordingOn() ? 'ON ✅' : 'OFF ❌';
+    const typingDuration = state.getFakeTypingDuration() / 1000;
+    const recordingDuration = state.getFakeRecordingDuration() / 1000;
     const emojis = state.getLikeEmojis().join(' ');
 
     await reply(
@@ -21,6 +25,11 @@ module.exports = async ({ reply, sender }) => {
         `Auto-Download Status: ${autoDownload}\n` +
         `Auto-Like Status: ${autoLike}\n` +
         `Like Emojis: ${emojis}\n\n` +
+        `── PRESENCE ──\n` +
+        `Typing Indicator: ${typing}\n` +
+        `Typing Duration: ${typingDuration}s\n` +
+        `Recording Indicator: ${recording}\n` +
+        `Recording Duration: ${recordingDuration}s\n\n` +
         `── PRIVACY ──\n` +
         `Anti-Delete: ${antiDelete}\n` +
         `Anti-Status: ${antiStatus}\n\n` +
@@ -34,6 +43,7 @@ module.exports = async ({ reply, sender }) => {
         `.autolike on/off\n` +
         `.antidelete on/off\n` +
         `.antistatus on/off\n` +
-        `.chatbot on/off`
+        `.typing on/off\n` +
+        `.recording on/off`
     );
 };

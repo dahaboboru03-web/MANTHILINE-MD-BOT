@@ -15,6 +15,10 @@ module.exports = {
     chatbotApiKey: null,
     chatbotPrefix: '.',
     chatbotSystemPrompt: 'You are MANTHILINE MD BOT, a helpful WhatsApp assistant. Be friendly, concise, and helpful.',
+    fakeTyping: true,
+    fakeRecording: true,
+    fakeTypingDuration: 30000,
+    fakeRecordingDuration: 30000,
     setAutoStatus(value) {
         this.autoStatus = value;
     },
@@ -101,5 +105,29 @@ module.exports = {
     },
     getChatbotSystemPrompt() {
         return this.chatbotSystemPrompt;
+    },
+    setFakeTyping(value) {
+        this.fakeTyping = value;
+    },
+    isFakeTypingOn() {
+        return this.fakeTyping;
+    },
+    setFakeRecording(value) {
+        this.fakeRecording = value;
+    },
+    isFakeRecordingOn() {
+        return this.fakeRecording;
+    },
+    setFakeTypingDuration(ms) {
+        this.fakeTypingDuration = ms;
+    },
+    getFakeTypingDuration() {
+        return this.fakeTypingDuration;
+    },
+    setFakeRecordingDuration(ms) {
+        this.fakeRecordingDuration = ms;
+    },
+    getFakeRecordingDuration() {
+        return this.fakeRecordingDuration;
     }
 };
