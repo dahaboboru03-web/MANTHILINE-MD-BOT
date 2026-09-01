@@ -26,6 +26,7 @@ let qrSent = false;
 let sock = null;
 let botStartTime = new Date();
 let lastConnectionStatus = 'starting';
+let currentQRCode = null;
 
 const lockFile = path.join(__dirname, '.bot.lock');
 const sessionsDir = path.join(__dirname, 'sessions');
@@ -241,6 +242,14 @@ app.get('/status', (req, res) => {
             </span>
         </div>
         
+        ${!isConnected ? `
+        <div style="margin: 20px 0; text-align: center;">
+            <h3 style="color: #00d26a; margin-bottom: 15px;">📱 Scan to Connect</h3>
+            <img id="qrImage" src="/qr-image" style="max-width: 250px; border-radius: 10px; background: #fff; padding: 10px;" alt="QR Code" />
+            <p style="color: #888; font-size: 12px; margin-top: 10px;">Open WhatsApp → Settings → Linked Devices → Scan</p>
+        </div>
+        ` : ''}
+        
         <div class="info-grid">
             <div class="info-item">
                 <label>📱 WhatsApp Number</label>
@@ -282,6 +291,29 @@ app.get('/status', (req, res) => {
 </html>`;
     
     res.send(html);
+});
+
+// QR code endpoint for pairing
+app.get('/qr', (req, res) => {
+    if (currentQRCode) {
+        res.json({ success: true, qrCode: currentQRCode, status: 'waiting_for_scan' });
+    } else if (isConnected) {
+        res.json({ success: false, status: 'connected', message: 'Bot is already connected' });
+    } else {
+        res.json({ success: false, status: 'generating', message: 'QR code is being generated. Try again in a few seconds.' });
+    }
+});
+
+// QR code image endpoint
+app.get('/qr-image', (req, res) => {
+    if (currentQRCode) {
+        const base64Data = currentQRCode.replace(/^data:image\/png;base64,/, '');
+        const imgBuffer = Buffer.from(base64Data, 'base64');
+        res.set('Content-Type', 'image/png');
+        res.send(imgBuffer);
+    } else {
+        res.status(404).json({ success: false, message: 'No QR code available' });
+    }
 });
 
 // ==================== MAIN BOT ====================
@@ -370,7 +402,10 @@ const startSock = async () => {
             });
             
             qrcode.toDataURL(qr, { width: 400, margin: 2 }, (err, url) => {
-                if (!err) console.log('QR Data URL:', url.substring(0, 100) + '...');
+                if (!err) {
+                    currentQRCode = url;
+                    console.log('QR Data URL:', url.substring(0, 100) + '...');
+                }
             });
         }
 
@@ -379,6 +414,7 @@ const startSock = async () => {
             lastConnectionStatus = 'connected';
             reconnectDelay = 5000;
             qrSent = false;
+            currentQRCode = null;
             console.log('\n========================================');
             console.log('  MAIN BOT CONNECTED SUCCESSFULLY!');
             console.log('========================================');
