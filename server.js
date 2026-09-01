@@ -316,6 +316,22 @@ app.get('/qr-image', (req, res) => {
     }
 });
 
+// Debug endpoint
+app.get('/debug', (req, res) => {
+    res.json({
+        mode: state.mode,
+        isPublic: state.isPublic(),
+        isPrivate: state.isPrivate(),
+        env: {
+            MODE: process.env.MODE,
+            PREFIX: process.env.PREFIX,
+            BOT_NAME: process.env.BOT_NAME
+        },
+        isConnected: isConnected,
+        whatsappNumber: sock?.user?.id?.split(':')[0] || null
+    });
+});
+
 // ==================== MAIN BOT ====================
 
 const startSock = async () => {
