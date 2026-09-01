@@ -1,0 +1,22 @@
+services:
+  - type: web
+    name: manthiline-md-bot
+    env: node
+    buildCommand: npm install
+    startCommand: node server.js
+    healthCheckPath: /
+    envVars:
+      - key: ENABLE_MULTIUSER
+        value: "true"
+      - key: PORT
+        value: "3000"
+      - key: BOT_NAME
+        value: "MANTHILINE MD BOT"
+      - key: PREFIX
+        value: "."
+      - key: MODE
+        value: "public"
+      - key: ANTIDELETE
+        value: "on"
+      - key: AUTOSTATUS
+        value: "on"

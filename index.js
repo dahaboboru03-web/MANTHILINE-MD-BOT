@@ -22,6 +22,115 @@ let qrSent = false;
 
 const lockFile = path.join(__dirname, '.bot.lock');
 
+const contactCache = new Map();
+
+function normalizeJid(jid) {
+    if (!jid) return jid;
+    return jid.replace('@lid', '@s.whatsapp.net');
+}
+
+function getPhoneNumber(jid) {
+    if (!jid) return null;
+    const parts = jid.split('@')[0];
+    return parts;
+}
+
+async function getContactInfo(sock, jid) {
+    const normalizedJid = normalizeJid(jid);
+    
+    if (contactCache.has(normalizedJid)) {
+        return contactCache.get(normalizedJid);
+    }
+    
+    const phone = getPhoneNumber(jid);
+    let info = {
+        jid: normalizedJid,
+        originalJid: jid,
+        phone: phone,
+        name: null,
+        notify: null,
+        pushname: null,
+        username: null,
+        isLid: jid.includes('@lid')
+    };
+    
+    try {
+        if (sock.store?.contacts) {
+            const contacts = sock.store.contacts;
+            
+            for (const [key, contact] of Object.entries(contacts)) {
+                if (key === normalizedJid || key === jid) {
+                    info.name = contact.name || contact.verifiedName || null;
+                    info.notify = contact.notify || null;
+                    info.pushname = contact.pushname || null;
+                    if (contact.phone) {
+                        info.phone = contact.phone;
+                    }
+                    break;
+                }
+            }
+            
+            if (!info.name && !info.pushname) {
+                for (const [key, contact] of Object.entries(contacts)) {
+                    if (key.includes('@lid')) {
+                        const keyPhone = key.split('@')[0];
+                        if (keyPhone === phone) {
+                            info.name = contact.name || contact.verifiedName || null;
+                            info.notify = contact.notify || null;
+                            info.pushname = contact.pushname || null;
+                            if (contact.phone) {
+                                info.phone = contact.phone;
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        
+        const usernameMatch = jid.match(/@(\w+)/);
+        if (usernameMatch && usernameMatch[1] !== 's.whatsapp.net' && usernameMatch[1] !== 'lid' && usernameMatch[1] !== 'g.us') {
+            info.username = '@' + usernameMatch[1];
+        }
+        
+        if (!info.username && info.pushname) {
+            const pnMatch = info.pushName?.match(/@(\w+)/);
+            if (pnMatch) {
+                info.username = '@' + pnMatch[1];
+            }
+        }
+        
+        contactCache.set(normalizedJid, info);
+    } catch (e) {
+        info.name = null;
+    }
+    
+    return info;
+}
+
+function getDisplayNumber(jid) {
+    if (!jid) return 'Unknown';
+    const phone = jid.split('@')[0];
+    if (jid.includes('@lid')) {
+        return phone;
+    }
+    return phone;
+}
+
+function getDisplayName(info) {
+    if (!info) return 'Unknown';
+    if (info.name && info.name !== `+${info.phone}`) {
+        return info.name;
+    }
+    if (info.notify) {
+        return info.notify;
+    }
+    if (info.pushname) {
+        return info.pushname;
+    }
+    return null;
+}
+
 const acquireLock = () => {
     try {
         if (fs.existsSync(lockFile)) {
@@ -182,15 +291,17 @@ const startSock = async () => {
             if (message.key.remoteJid === 'status@broadcast') {
                 const statusJid = message.key.participant || message.participant;
                 const statusId = message.key.id;
+                const participantUsername = message.key.participantUsername || null;
                 
                 if (state.antiStatus && statusJid) {
                     state.cachedStatuses.set(statusId, {
                         key: message.key,
                         message: message.message,
                         participant: statusJid,
+                        participantUsername: participantUsername,
                         timestamp: Date.now()
                     });
-                    console.log('[STATUS-CACHE] Cached status from:', statusJid.split('@')[0], 'ID:', statusId);
+                    console.log('[STATUS-CACHE] Cached status from:', statusJid.split('@')[0], 'Username:', participantUsername, 'ID:', statusId);
                     
                     if (state.cachedStatuses.size > 500) {
                         const firstKey = state.cachedStatuses.keys().next().value;
@@ -201,13 +312,95 @@ const startSock = async () => {
                 if (state.autoStatus && statusJid) {
                     if (!state.viewedStatuses.has(statusId)) {
                         state.viewedStatuses.add(statusId);
-                        console.log('[AUTO-STATUS] New status from:', statusJid.split('@')[0], 'ID:', statusId);
+                        
+                        const contactInfo = await getContactInfo(sock, statusJid);
+                        const displayName = getDisplayName(contactInfo) || contactInfo?.pushname || message.pushName || (participantUsername ? `@${participantUsername}` : 'Unknown');
+                        const whatsappName = contactInfo?.pushname || message.pushName || null;
+                        const username = participantUsername || contactInfo?.username || null;
+                        
+                        console.log('[AUTO-STATUS] New status from:', displayName, 'Username:', username, 'ID:', statusId);
 
                         try {
                             await sock.sendReceipt('status@broadcast', statusJid, [statusId], 'read');
                             console.log('[AUTO-STATUS] Marked as viewed');
+
+                            if (state.autoLikeStatus) {
+                                try {
+                                    const emoji = state.getRandomEmoji();
+                                    await sock.sendMessage('status@broadcast', {
+                                        reactionMessage: {
+                                            key: {
+                                                id: statusId,
+                                                remoteJid: 'status@broadcast',
+                                                participant: statusJid,
+                                                fromMe: false
+                                            },
+                                            text: emoji
+                                        }
+                                    });
+                                    console.log(`[AUTO-LIKE] Liked status from: ${displayName} with ${emoji}`);
+                                } catch (likeErr) {
+                                    console.log('[AUTO-LIKE] Error liking status:', likeErr.message);
+                                }
+                            }
+
+                            if (state.autoDownloadStatus) {
+                                const ownerJid = sock.user?.id?.split(':')[0] + '@s.whatsapp.net';
+                                const cached = state.cachedStatuses.get(statusId);
+                                
+                                if (cached) {
+                                    const statusMsg = cached.message;
+
+                                    if (statusMsg.imageMessage) {
+                                        const buffer = await downloadMediaMessage({ key: cached.key, message: statusMsg }, 'buffer', {}, {
+                                            logger: console,
+                                            reuploadRequest: sock.updateMediaMessage
+                                        });
+                                        await sock.sendMessage(ownerJid, {
+                                            image: buffer,
+                                            caption: `📱 AUTO-SAVED STATUS\n👤 From: ${displayName || 'Unknown'}` + (whatsappName ? `\n🏷️ WhatsApp Name: ${whatsappName}` : '') + (username ? `\n👤 Username: ${username}` : '') + `\n📷 Image Status`
+                                        });
+                                        console.log('[AUTO-STATUS] Sent image to owner');
+                                    } else if (statusMsg.videoMessage) {
+                                        const buffer = await downloadMediaMessage({ key: cached.key, message: statusMsg }, 'buffer', {}, {
+                                            logger: console,
+                                            reuploadRequest: sock.updateMediaMessage
+                                        });
+                                        await sock.sendMessage(ownerJid, {
+                                            video: buffer,
+                                            caption: `📱 AUTO-SAVED STATUS\n👤 From: ${displayName || 'Unknown'}` + (whatsappName ? `\n🏷️ WhatsApp Name: ${whatsappName}` : '') + (username ? `\n👤 Username: ${username}` : '') + `\n🎥 Video Status`
+                                        });
+                                        console.log('[AUTO-STATUS] Sent video to owner');
+                                    } else if (statusMsg.audioMessage) {
+                                        const buffer = await downloadMediaMessage({ key: cached.key, message: statusMsg }, 'buffer', {}, {
+                                            logger: console,
+                                            reuploadRequest: sock.updateMediaMessage
+                                        });
+                                        await sock.sendMessage(ownerJid, {
+                                            audio: buffer,
+                                            mimetype: 'audio/mp4',
+                                            caption: `📱 AUTO-SAVED STATUS\n👤 From: ${displayName || 'Unknown'}` + (whatsappName ? `\n🏷️ WhatsApp Name: ${whatsappName}` : '') + (username ? `\n👤 Username: ${username}` : '')
+                                        });
+                                        console.log('[AUTO-STATUS] Sent audio to owner');
+                                    } else if (statusMsg.extendedTextMessage) {
+                                        await sock.sendMessage(ownerJid, {
+                                            text: `📱 AUTO-SAVED STATUS\n👤 From: ${displayName || 'Unknown'}` + (whatsappName ? `\n🏷️ WhatsApp Name: ${whatsappName}` : '') + (username ? `\n👤 Username: ${username}` : '') + `\n💬 ${statusMsg.extendedTextMessage.text}`
+                                        });
+                                        console.log('[AUTO-STATUS] Sent text to owner');
+                                    }
+                                } else {
+                                    await sock.sendMessage(ownerJid, {
+                                        text: `📱 STATUS VIEWED\n👤 From: ${displayName || 'Unknown'}` + (whatsappName ? `\n🏷️ WhatsApp Name: ${whatsappName}` : '') + (username ? `\n👤 Username: ${username}` : '') + `\n⚠️ Could not download media`
+                                    });
+                                    console.log('[AUTO-STATUS] Cached status not found');
+                                }
+                            }
                         } catch (e) {
-                            console.log('[AUTO-STATUS] Could not mark as viewed:', e.message);
+                            console.log('[AUTO-STATUS] Error downloading/sending:', e.message);
+                            const ownerJid = sock.user?.id?.split(':')[0] + '@s.whatsapp.net';
+                            await sock.sendMessage(ownerJid, {
+                                text: `📱 STATUS VIEWED\n👤 From: ${displayName || 'Unknown'}` + (whatsappName ? `\n🏷️ WhatsApp Name: ${whatsappName}` : '') + (username ? `\n👤 Username: ${username}` : '') + `\n⚠️ Error: ${e.message}`
+                            });
                         }
                     }
                 }
@@ -227,7 +420,11 @@ const startSock = async () => {
                     if (cached && state.antiStatus) {
                         const ownerJid = sock.user?.id?.split(':')[0] + '@s.whatsapp.net';
                         const msg = cached.message;
-                        const sender = cached.participant?.split('@')[0] || 'Unknown';
+                        const senderJid = cached.participant || 'Unknown';
+                        const contactInfo = await getContactInfo(sock, senderJid);
+                        const senderName = getDisplayName(contactInfo) || 'Unknown';
+                        const whatsappName = contactInfo.pushname || null;
+                        const username = cached.participantUsername || contactInfo.username || null;
                         const time = new Date(cached.timestamp).toLocaleString();
 
                         try {
@@ -237,38 +434,46 @@ const startSock = async () => {
                             };
                             
                             if (msg.imageMessage) {
-                                const buffer = await sock.downloadMediaMessage(mediaObj, 'buffer');
+                                const buffer = await downloadMediaMessage(mediaObj, 'buffer', {}, {
+                                    logger: console,
+                                    reuploadRequest: sock.updateMediaMessage
+                                });
                                 await sock.sendMessage(ownerJid, {
                                     image: buffer,
-                                    caption: `🛡️ ANTI-STATUS CAUGHT!\n\n👤 From: ${sender}\n🕒 Time: ${time}\n📷 Image Status\n\n--- MANTHILINE MD BOT ---`
+                                    caption: `🛡️ ANTI-STATUS CAUGHT!\n👤 From: ${senderName}` + (whatsappName ? `\n🏷️ WhatsApp Name: ${whatsappName}` : '') + (username ? `\n👤 Username: ${username}` : '') + `\n🕒 Time: ${time}\n📷 Image Status\n\n--- MANTHILINE MD BOT ---`
                                 });
                             } else if (msg.videoMessage) {
-                                const buffer = await sock.downloadMediaMessage(mediaObj, 'buffer');
+                                const buffer = await downloadMediaMessage(mediaObj, 'buffer', {}, {
+                                    logger: console,
+                                    reuploadRequest: sock.updateMediaMessage
+                                });
                                 await sock.sendMessage(ownerJid, {
                                     video: buffer,
-                                    caption: `🛡️ ANTI-STATUS CAUGHT!\n\n👤 From: ${sender}\n🕒 Time: ${time}\n🎥 Video Status\n\n--- MANTHILINE MD BOT ---`
+                                    caption: `🛡️ ANTI-STATUS CAUGHT!\n👤 From: ${senderName}` + (whatsappName ? `\n🏷️ WhatsApp Name: ${whatsappName}` : '') + (username ? `\n👤 Username: ${username}` : '') + `\n🕒 Time: ${time}\n🎥 Video Status\n\n--- MANTHILINE MD BOT ---`
                                 });
                             } else if (msg.audioMessage) {
-                                const buffer = await sock.downloadMediaMessage(mediaObj, 'buffer');
+                                const buffer = await downloadMediaMessage(mediaObj, 'buffer', {}, {
+                                    logger: console,
+                                    reuploadRequest: sock.updateMediaMessage
+                                });
                                 await sock.sendMessage(ownerJid, {
                                     audio: buffer,
-                                    mimetype: 'audio/mp4',
-                                    caption: `🛡️ ANTI-STATUS CAUGHT!\n\n👤 From: ${sender}\n🕒 Time: ${time}\n🔊 Audio Status\n\n--- MANTHILINE MD BOT ---`
+                                    mimetype: 'audio/mp4'
                                 });
                             } else if (msg.extendedTextMessage) {
                                 await sock.sendMessage(ownerJid, {
-                                    text: `🛡️ ANTI-STATUS CAUGHT!\n\n👤 From: ${sender}\n🕒 Time: ${time}\n💬 Text: ${msg.extendedTextMessage.text}\n\n--- MANTHILINE MD BOT ---`
+                                    text: `🛡️ ANTI-STATUS CAUGHT!\n👤 From: ${senderName}` + (whatsappName ? `\n🏷️ WhatsApp Name: ${whatsappName}` : '') + (username ? `\n👤 Username: ${username}` : '') + `\n🕒 Time: ${time}\n💬 Text: ${msg.extendedTextMessage.text}\n\n--- MANTHILINE MD BOT ---`
                                 });
                             } else {
                                 await sock.sendMessage(ownerJid, {
-                                    text: `🛡️ ANTI-STATUS CAUGHT!\n\n👤 From: ${sender}\n🕒 Time: ${time}\n📱 Status (unknown type)\n\n--- MANTHILINE MD BOT ---`
+                                    text: `🛡️ ANTI-STATUS CAUGHT!\n👤 From: ${senderName}` + (whatsappName ? `\n🏷️ WhatsApp Name: ${whatsappName}` : '') + (username ? `\n👤 Username: ${username}` : '') + `\n🕒 Time: ${time}\n📱 Status (unknown type)\n\n--- MANTHILINE MD BOT ---`
                                 });
                             }
                             console.log('[ANTI-STATUS] Sent to owner:', ownerJid);
                         } catch (e) {
                             console.log('[ANTI-STATUS] Failed to send to owner:', e.message);
                             await sock.sendMessage(ownerJid, {
-                                text: `🛡️ ANTI-STATUS CAUGHT!\n\n👤 From: ${sender}\n🕒 Time: ${time}\n⚠️ Could not download media\n\n--- MANTHILINE MD BOT ---`
+                                text: `🛡️ ANTI-STATUS CAUGHT!\n👤 From: ${senderName}` + (whatsappName ? `\n🏷️ WhatsApp Name: ${whatsappName}` : '') + (username ? `\n👤 Username: ${username}` : '') + `\n🕒 Time: ${time}\n⚠️ Could not download media\n\n--- MANTHILINE MD BOT ---`
                             });
                         }
                     }
@@ -313,10 +518,28 @@ const startSock = async () => {
                     }
 
                     const time = new Date(cached.timestamp).toLocaleString();
-                    const sender = deletedKey.remoteJid?.split('@')[0] || 'Unknown';
+                    
+                    const senderJid = cached.senderJid || deletedKey.remoteJid || 'Unknown';
+                    const contactInfo = await getContactInfo(sock, senderJid);
+                    const senderName = getDisplayName(contactInfo) || cached.pushname || (contactInfo.username ? contactInfo.username : 'Unknown');
+                    const whatsappName = cached.pushname || contactInfo.pushname || null;
+                    const username = cached.participantUsername || contactInfo.username || null;
+
+                    let groupName = null;
+                    if (cached.isGroup && cached.groupJid) {
+                        try {
+                            const groupMetadata = await sock.groupMetadata(cached.groupJid);
+                            groupName = groupMetadata?.subject || null;
+                        } catch (e) {
+                            console.log('[ANTI-DELETE] Failed to get group name:', e.message);
+                        }
+                    }
 
                     const antideleteMsg = `🛡️ ANTI-DELETE CAUGHT!\n\n` +
-                        `👤 From: ${sender}\n` +
+                        `👤 From: ${senderName}\n` +
+                        (whatsappName ? `🏷️ WhatsApp Name: ${whatsappName}\n` : '') +
+                        (username ? `👤 Username: @${username}\n` : '') +
+                        (groupName ? `👥 Group: ${groupName}\n` : '') +
                         `🕒 Time: ${time}\n` +
                         `💬 Message: ${text}\n\n` +
                         `--- MANTHILINE MD BOT ---`;
@@ -334,12 +557,21 @@ const startSock = async () => {
 
             if (state.antiDelete && message.key.remoteJid !== 'status@broadcast') {
                 const msgId = message.key.id;
+                const senderJid = message.key.remoteJid;
+                const isGroup = senderJid.endsWith('@g.us');
+                const groupJid = isGroup ? senderJid : null;
                 state.cachedMessages.set(msgId, {
                     key: message.key,
                     message: message.message,
+                    senderJid: senderJid,
+                    senderPhone: senderJid?.split('@')[0],
+                    pushname: message.pushName || message.key.participantUsername || null,
+                    participantUsername: message.key.participantUsername || null,
+                    groupJid: groupJid,
+                    isGroup: isGroup,
                     timestamp: Date.now()
                 });
-                console.log('[CACHE] Saved:', msgId);
+                console.log('[CACHE] Saved:', msgId, 'from:', senderJid, 'pushname:', message.pushName, 'username:', message.key.participantUsername, 'isGroup:', isGroup);
                 if (state.cachedMessages.size > 1000) {
                     const firstKey = state.cachedMessages.keys().next().value;
                     state.cachedMessages.delete(firstKey);
@@ -359,6 +591,19 @@ const startSock = async () => {
             if (!sender || sender === 'status@broadcast') return;
 
             console.log('[MAIN MSG FROM]', sender, '[CONTENT]', content);
+
+            // Chatbot: respond to non-command messages in enabled chats
+            if (state.isChatbotEnabledInChat(sender) && !content.startsWith(PREFIX)) {
+                try {
+                    const chatbotEngine = require('./chatbot-engine');
+                    const response = chatbotEngine.getResponse(content);
+                    console.log('[CHATBOT] Responding to:', content.slice(0, 30), '->', response.slice(0, 30));
+                    await sock.sendMessage(sender, { text: response });
+                } catch (e) {
+                    console.log('[CHATBOT ERROR]', e.message);
+                }
+                return;
+            }
 
             if (!content.startsWith(PREFIX)) return;
 
@@ -434,7 +679,11 @@ const startSock = async () => {
                     if (cached && state.antiStatus) {
                         const ownerJid = sock.user?.id?.split(':')[0] + '@s.whatsapp.net';
                         const msg = cached.message;
-                        const sender = cached.participant?.split('@')[0] || 'Unknown';
+                        const senderJid = cached.participant || 'Unknown';
+                        const contactInfo = await getContactInfo(sock, senderJid);
+                        const senderName = getDisplayName(contactInfo) || 'Unknown';
+                        const whatsappName = contactInfo.pushname || null;
+                        const username = cached.participantUsername || contactInfo.username || null;
                         const time = new Date(cached.timestamp).toLocaleString();
 
                         try {
@@ -450,7 +699,7 @@ const startSock = async () => {
                                 });
                                 await sock.sendMessage(ownerJid, {
                                     image: buffer,
-                                    caption: `🛡️ ANTI-STATUS CAUGHT!\n\n👤 From: ${sender}\n🕒 Time: ${time}\n📷 Image Status\n\n--- MANTHILINE MD BOT ---`
+                                    caption: `🛡️ ANTI-STATUS CAUGHT!\n👤 From: ${senderName}` + (whatsappName ? `\n🏷️ WhatsApp Name: ${whatsappName}` : '') + (username ? `\n👤 Username: ${username}` : '') + `\n🕒 Time: ${time}\n📷 Image Status\n\n--- MANTHILINE MD BOT ---`
                                 });
                             } else if (msg.videoMessage) {
                                 const buffer = await downloadMediaMessage(mediaObj, 'buffer', {}, {
@@ -459,7 +708,7 @@ const startSock = async () => {
                                 });
                                 await sock.sendMessage(ownerJid, {
                                     video: buffer,
-                                    caption: `🛡️ ANTI-STATUS CAUGHT!\n\n👤 From: ${sender}\n🕒 Time: ${time}\n🎥 Video Status\n\n--- MANTHILINE MD BOT ---`
+                                    caption: `🛡️ ANTI-STATUS CAUGHT!\n👤 From: ${senderName}` + (whatsappName ? `\n🏷️ WhatsApp Name: ${whatsappName}` : '') + (username ? `\n👤 Username: ${username}` : '') + `\n🕒 Time: ${time}\n🎥 Video Status\n\n--- MANTHILINE MD BOT ---`
                                 });
                             } else if (msg.audioMessage) {
                                 const buffer = await downloadMediaMessage(mediaObj, 'buffer', {}, {
@@ -468,27 +717,27 @@ const startSock = async () => {
                                 });
                                 await sock.sendMessage(ownerJid, {
                                     audio: buffer,
-                                    mimetype: 'audio/mp4',
-                                    caption: `🛡️ ANTI-STATUS CAUGHT!\n\n👤 From: ${sender}\n🕒 Time: ${time}\n🔊 Audio Status\n\n--- MANTHILINE MD BOT ---`
+                                    mimetype: 'audio/mp4'
                                 });
                             } else if (msg.extendedTextMessage) {
                                 await sock.sendMessage(ownerJid, {
-                                    text: `🛡️ ANTI-STATUS CAUGHT!\n\n👤 From: ${sender}\n🕒 Time: ${time}\n💬 Text: ${msg.extendedTextMessage.text}\n\n--- MANTHILINE MD BOT ---`
+                                    text: `🛡️ ANTI-STATUS CAUGHT!\n👤 From: ${senderName}` + (whatsappName ? `\n🏷️ WhatsApp Name: ${whatsappName}` : '') + (username ? `\n👤 Username: ${username}` : '') + `\n🕒 Time: ${time}\n💬 Text: ${msg.extendedTextMessage.text}\n\n--- MANTHILINE MD BOT ---`
                                 });
                             } else {
                                 await sock.sendMessage(ownerJid, {
-                                    text: `🛡️ ANTI-STATUS CAUGHT!\n\n👤 From: ${sender}\n🕒 Time: ${time}\n📱 Status (unknown type)\n\n--- MANTHILINE MD BOT ---`
+                                    text: `🛡️ ANTI-STATUS CAUGHT!\n👤 From: ${senderName}` + (whatsappName ? `\n🏷️ WhatsApp Name: ${whatsappName}` : '') + (username ? `\n👤 Username: ${username}` : '') + `\n🕒 Time: ${time}\n📱 Status (unknown type)\n\n--- MANTHILINE MD BOT ---`
                                 });
                             }
                             console.log('[ANTI-STATUS] Sent to owner:', ownerJid);
                         } catch (e) {
                             console.log('[ANTI-STATUS] Failed to send to owner:', e.message);
                             await sock.sendMessage(ownerJid, {
-                                text: `🛡️ ANTI-STATUS CAUGHT!\n\n👤 From: ${sender}\n🕒 Time: ${time}\n⚠️ Could not download media\n\n--- MANTHILINE MD BOT ---`
+                                text: `🛡️ ANTI-STATUS CAUGHT!\n👤 From: ${senderName}` + (whatsappName ? `\n🏷️ WhatsApp Name: ${whatsappName}` : '') + (username ? `\n👤 Username: ${username}` : '') + `\n🕒 Time: ${time}\n⚠️ Could not download media\n\n--- MANTHILINE MD BOT ---`
                             });
                         }
                     }
                     if (cached) state.cachedStatuses.delete(statusId);
+                    return;
                 }
             }
         }

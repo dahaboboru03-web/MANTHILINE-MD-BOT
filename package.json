@@ -2,16 +2,16 @@
   "name": "manthiline-md-bot",
   "version": "1.0.0",
   "description": "WhatsApp Multi-Device Bot",
-  "main": "index.js",
+  "main": "server.js",
   "scripts": {
-    "start": "node index.js"
+    "start": "node server.js"
   },
   "engines": {
     "node": ">=18.0.0"
   },
   "dependencies": {
-    "@whiskeysockets/baileys": "^7.0.0-rc.14",
-    "express": "^5.2.1",
-    "qrcode": "^1.5.3"
+    "@whiskeysockets/baileys": "^7.0.0-rc14",
+    "express": "^4.22.2",
+    "qrcode": "^1.5.4"
   }
 }
